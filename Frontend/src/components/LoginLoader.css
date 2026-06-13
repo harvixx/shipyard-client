@@ -1,0 +1,113 @@
+/* Shipyard Login Loader Stylesheet */
+
+.login-loader-overlay {
+  position: fixed;
+  inset: 0;
+  background: #05050a;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  
+  /* CRITICAL for butter smoothness — prevents subpixel jitter during scale */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.loader-grid-bg {
+  position: absolute;
+  inset: 0;
+  background-image: 
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-color: #05050a;
+  z-index: 1;
+  opacity: 1;
+  will-change: opacity;
+}
+
+/* We trigger the grid-fade animation when expanding is active */
+.login-loader-overlay.expanding .loader-grid-bg {
+  animation: grid-fade 400ms cubic-bezier(0.87, 0, 0.13, 1) 200ms forwards;
+}
+
+.loader-masked-content {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+
+/* Prevent clipPath edge aliasing */
+.login-page-inside-mask {
+  transform: translateZ(0);
+  width: 100%;
+  height: 100%;
+}
+
+#clip-text {
+  transform-origin: center;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+#clip-text.expanding {
+  animation: expand-window 1000ms cubic-bezier(0.87, 0, 0.13, 1) forwards;
+}
+
+.loader-outline-text {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center;
+  transform-origin: 50% 50%;
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: clamp(80px, 18vw, 260px);
+  letter-spacing: 0.04em;
+  font-weight: normal;
+  text-transform: uppercase;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(227, 227, 227, 0.25);
+  pointer-events: none;
+  z-index: 10;
+  will-change: transform, opacity;
+}
+
+.loader-outline-text.expanding {
+  animation: outline-exit 2000ms cubic-bezier(0.87, 0, 0.13, 1) forwards;
+}
+
+/* Animation Keyframes */
+
+@keyframes expand-window {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(30);
+  }
+}
+
+@keyframes outline-exit {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(30);
+    opacity: 0;
+  }
+}
+
+@keyframes grid-fade {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
