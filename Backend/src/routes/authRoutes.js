@@ -1,6 +1,6 @@
 import express from "express";
 import passport from "passport";
-import { oauthSuccess, refreshToken, logout, logoutAll, getSessions, getMe } from "../controllers/authController.js";
+import { oauthSuccess, refreshToken, logout, logoutAll, getSessions, getMe, updateGitHubToken } from "../controllers/authController.js";
 import { protect } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
@@ -44,5 +44,6 @@ router.post("/logout", logout);
 router.post("/logout-all", protect, logoutAll);
 router.get("/sessions", protect, getSessions);
 router.get("/me", protect, getMe);
+router.put("/users/github-token", protect, updateGitHubToken);
 
 export default router;

@@ -6,9 +6,10 @@ const userSchema = new mongoose.Schema({
   avatar: String,
   googleId: String,
   githubId: String,
+  githubToken: { type: String, default: null },
   role: {
     type: String,
-    enum: ["user", "admin"],
+    enum: ["user", "moderator", "admin"],
     default: "user"
   },
   isBlocked: {

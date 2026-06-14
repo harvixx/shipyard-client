@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { setAuthData, fetchUser } from "../store/slices/authSlice";
+import { setAuthData, fetchUser, clearAuth } from "../store/slices/authSlice";
 
 export default function AuthCallback() {
   const [searchParams] = useSearchParams();
@@ -15,8 +15,14 @@ export default function AuthCallback() {
       dispatch(setAuthData(token));
       dispatch(fetchUser())
         .unwrap()
-        .then(() => {
-          navigate("/dashboard", { replace: true });
+        .then((fetchedUser) => {
+          if (fetchedUser && fetchedUser.role === "moderator") {
+            dispatch(clearAuth());
+            sessionStorage.setItem("suspension_error", "Access Denied: Support/Staff must use the Admin Portal.");
+            navigate("/login", { replace: true });
+          } else {
+            navigate("/dashboard", { replace: true });
+          }
         })
         .catch((errorMsg) => {
           sessionStorage.setItem("suspension_error", errorMsg || "Authentication failed: Unable to retrieve profile.");

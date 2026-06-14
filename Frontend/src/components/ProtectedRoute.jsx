@@ -13,7 +13,7 @@ export default function ProtectedRoute() {
     );
   }
 
-  if (!user) {
+  if (!user || user.role === "moderator") {
     return <Navigate to="/login" replace />;
   }
 

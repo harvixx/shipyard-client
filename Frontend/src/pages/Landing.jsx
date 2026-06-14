@@ -599,10 +599,10 @@ export default function Landing() {
           <img src={logoImg} alt="Shipyard" className="nav-logo-img" />
         </Link>
         <ul className="nav-links">
-          <li><a href="#features">Features</a></li>
-          <li><a href="#about">About</a></li>
-          <li><a href="#how">How It Works</a></li>
-          <li><a href="#faq">FAQ</a></li>
+          <li><a href="/#features">Features</a></li>
+          <li><a href="/#about">About</a></li>
+          <li><a href="/#how">How It Works</a></li>
+          <li><Link to="/documentation">Docs</Link></li>
         </ul>
         <div className="nav-ctas">
           <Link to="/login" className="btn-ghost magnetic">Sign In</Link>

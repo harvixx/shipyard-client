@@ -45,11 +45,11 @@ export default function Login() {
 
   // Oauth Handlers
   const handleGoogleLogin = () => {
-    window.location.href = "http://localhost:5000/api/auth/google";
+    window.location.href = "http://localhost:5000/api/auth/google?origin=client";
   };
 
   const handleGithubLogin = () => {
-    window.location.href = "http://localhost:5000/api/auth/github";
+    window.location.href = "http://localhost:5000/api/auth/github?origin=client";
   };
 
   // Custom Cursor & Magnetic Interactions

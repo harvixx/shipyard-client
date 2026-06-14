@@ -10,9 +10,11 @@ import {
   githubWebhook,
   suspendService,
   resumeService,
-  manualDeploy
+  manualDeploy,
+  updateProject,
+  streamMetrics
 } from "../controllers/projectController.js";
-import { protect } from "../middleware/authMiddleware.js";
+import { protect, canAccessProject } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
@@ -22,13 +24,15 @@ router.post("/webhook/github", githubWebhook);
 // Protected Routes
 router.post("/deploy", protect, deployProject);
 router.get(["/", ""], protect, getProjects);
-router.get("/:id/logs", protect, streamLogs);
-router.get("/:id/history", protect, getDeploymentHistory);
-router.post("/:id/rollback/:deploymentId", protect, rollbackProject);
-router.post("/:id/stop", protect, stopProject);
-router.post("/:id/suspend", protect, suspendService); // Naya
-router.post("/:id/resume", protect, resumeService);   // Naya
-router.post("/:id/redeploy", protect, manualDeploy);  // Naya
-router.delete("/:id", protect, deleteProject);
+router.put("/:id", protect, canAccessProject, updateProject);
+router.get("/:id/logs", protect, canAccessProject, streamLogs);
+router.get("/:id/metrics", protect, canAccessProject, streamMetrics);
+router.get("/:id/history", protect, canAccessProject, getDeploymentHistory);
+router.post("/:id/rollback/:deploymentId", protect, canAccessProject, rollbackProject);
+router.post("/:id/stop", protect, canAccessProject, stopProject);
+router.post("/:id/suspend", protect, canAccessProject, suspendService); // Naya
+router.post("/:id/resume", protect, canAccessProject, resumeService);   // Naya
+router.post("/:id/redeploy", protect, canAccessProject, manualDeploy);  // Naya
+router.delete("/:id", protect, canAccessProject, deleteProject);
 
 export default router;

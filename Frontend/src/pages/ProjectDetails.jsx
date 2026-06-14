@@ -1,9 +1,10 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { Terminal, Activity, Link as LinkIcon, Trash2, Square, ArrowLeft, RefreshCcw, History, Rocket, RotateCcw, GitBranch, Play } from "lucide-react";
+import { Terminal, Activity, Link as LinkIcon, Trash2, Square, ArrowLeft, RefreshCcw, History, Rocket, RotateCcw, GitBranch, Play, Sliders, Lock, Cpu, Plus, Edit2 } from "lucide-react";
 import projectService from "../api/services/projectService";
 import { useProjectLogs } from "../hooks/useProjectLogs";
 import PageTransition from "../components/common/PageTransition";
+import { getAccessToken } from "../api/axios";
 import Modal from "../components/common/Modal";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -22,8 +23,33 @@ export default function ProjectDetails() {
   const [isResuming, setIsResuming] = useState(false);
   const [rollbackId, setRollbackId] = useState(null);
   
+  // Env variables state
+  const [envVars, setEnvVars] = useState([]);
+  const [newKey, setNewKey] = useState("");
+  const [newValue, setNewValue] = useState("");
+  const [isAdding, setIsAdding] = useState(false);
+  const [editingIndex, setEditingIndex] = useState(-1);
+  const [editKey, setEditKey] = useState("");
+  const [editValue, setEditValue] = useState("");
+  const [envChanged, setEnvChanged] = useState(false);
+  const [savingEnv, setSavingEnv] = useState(false);
+
+  // Settings state
+  const [rootDir, setRootDir] = useState("");
+  const [buildCommand, setBuildCommand] = useState("");
+  const [startCommand, setStartCommand] = useState("");
+  const [internalPort, setInternalPort] = useState("");
+  const [updatingConfig, setUpdatingConfig] = useState(false);
+
+  // Metrics state
+  const [cpu, setCpu] = useState(0);
+  const [memory, setMemory] = useState(0);
+  const [networkIn, setNetworkIn] = useState(0);
+  const [networkOut, setNetworkOut] = useState(0);
+
   const { logs, status, publicUrl, error, setStatus } = useProjectLogs(id);
   const logsEndRef = useRef(null);
+  const terminalContainerRef = useRef(null);
 
   useEffect(() => {
     fetchProject();
@@ -33,7 +59,14 @@ export default function ProjectDetails() {
   const fetchProject = async () => {
     try {
       const data = await projectService.getById(id);
-      if (data) setProject(data);
+      if (data) {
+        setProject(data);
+        setEnvVars(data.envVars || []);
+        setRootDir(data.rootDir || "");
+        setBuildCommand(data.buildCommand || "");
+        setStartCommand(data.startCommand || "");
+        setInternalPort(data.internalPort || "");
+      }
     } catch (err) {
       console.error(err);
     }
@@ -48,9 +81,123 @@ export default function ProjectDetails() {
     }
   };
 
+  // Real-time telemetry updates using SSE EventSource
   useEffect(() => {
-    if (logsEndRef.current) {
-      logsEndRef.current.scrollIntoView({ behavior: "smooth" });
+    if (status !== "live") {
+      setCpu(0);
+      setMemory(0);
+      setNetworkIn(0);
+      setNetworkOut(0);
+      return;
+    }
+
+    const token = getAccessToken();
+    const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
+    const eventSource = new EventSource(`${baseUrl}/api/projects/${id}/metrics?token=${token}`);
+
+    eventSource.addEventListener("metrics", (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        setCpu(data.cpu);
+        setMemory(data.memory);
+        setNetworkIn(data.networkIn);
+        setNetworkOut(data.networkOut);
+      } catch (err) {
+        console.error("Error parsing metrics event:", err);
+      }
+    });
+
+    eventSource.addEventListener("error", (event) => {
+      console.error("Metrics EventSource connection error:", event);
+      eventSource.close();
+    });
+
+    return () => {
+      eventSource.close();
+    };
+  }, [status, id]);
+
+  const handleAddEnv = () => {
+    if (!newKey.trim() || !newValue.trim()) {
+      toast.error("Both Key and Value are required");
+      return;
+    }
+    if (envVars.some(ev => ev.key === newKey.trim())) {
+      toast.error("Variable key already exists");
+      return;
+    }
+    setEnvVars([...envVars, { key: newKey.trim().toUpperCase().replace(/[^A-Z0-9_]/g, ""), value: newValue.trim() }]);
+    setNewKey("");
+    setNewValue("");
+    setIsAdding(false);
+    setEnvChanged(true);
+  };
+
+  const handleDeleteEnv = (index) => {
+    setEnvVars(envVars.filter((_, i) => i !== index));
+    setEnvChanged(true);
+  };
+
+  const handleStartEditEnv = (index) => {
+    setEditingIndex(index);
+    setEditKey(envVars[index].key);
+    setEditValue(envVars[index].value);
+  };
+
+  const handleSaveEditEnv = (index) => {
+    if (!editKey.trim() || !editValue.trim()) {
+      toast.error("Both Key and Value are required");
+      return;
+    }
+    const updated = [...envVars];
+    updated[index] = { key: editKey.trim().toUpperCase().replace(/[^A-Z0-9_]/g, ""), value: editValue.trim() };
+    setEnvVars(updated);
+    setEditingIndex(-1);
+    setEnvChanged(true);
+  };
+
+  const handleSaveEnvVars = async () => {
+    setSavingEnv(true);
+    try {
+      await projectService.update(id, { envVars });
+      toast.success("Environment variables saved!");
+      setEnvChanged(false);
+      fetchProject();
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to save environment variables");
+    } finally {
+      setSavingEnv(false);
+    }
+  };
+
+  const handleUpdateConfig = async (e) => {
+    e.preventDefault();
+    setUpdatingConfig(true);
+    try {
+      await projectService.update(id, {
+        rootDir,
+        buildCommand,
+        startCommand,
+        internalPort: parseInt(internalPort, 10) || null
+      });
+      toast.success("Service configuration updated!");
+      fetchProject();
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to update service configuration");
+    } finally {
+      setUpdatingConfig(false);
+    }
+  };
+
+  useEffect(() => {
+    if (terminalContainerRef.current) {
+      const container = terminalContainerRef.current;
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: "smooth"
+      });
     }
   }, [logs]);
 
@@ -233,11 +380,13 @@ export default function ProjectDetails() {
           </motion.div>
         )}
 
-        {/* Tabs */}
         <div className="flex border-b border-white/5 px-2">
           {[
             { id: "logs", label: "Runtime Logs", icon: Terminal },
             { id: "history", label: "Deployment History", icon: History },
+            { id: "env", label: "Env Variables", icon: Lock },
+            { id: "settings", label: "Settings", icon: Sliders },
+            { id: "metrics", label: "Metrics", icon: Cpu },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -287,7 +436,7 @@ export default function ProjectDetails() {
                   )}
                 </div>
                 
-                <div className="flex-1 overflow-y-auto p-8 font-mono text-[13px] leading-relaxed selection:bg-[#0057FF]/30 custom-scrollbar">
+                <div ref={terminalContainerRef} className="flex-1 overflow-y-auto p-8 font-mono text-[13px] leading-relaxed selection:bg-[#0057FF]/30 custom-scrollbar">
                   {logs.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full text-zinc-700">
                       <div className="mb-6 h-1 w-32 overflow-hidden rounded-none bg-zinc-950 border border-white/5">
@@ -307,12 +456,11 @@ export default function ProjectDetails() {
                           </span>
                         </div>
                       ))}
-                      <div ref={logsEndRef} />
                     </div>
                   )}
                 </div>
               </motion.div>
-            ) : (
+            ) : activeTab === "history" ? (
               <motion.div 
                 key="history"
                 initial={{ opacity: 0, x: 15 }}
@@ -374,6 +522,319 @@ export default function ProjectDetails() {
                       )}
                     </tbody>
                   </table>
+                </div>
+              </motion.div>
+            ) : activeTab === "env" ? (
+              <motion.div 
+                key="env"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="rounded-none border border-white/[0.06] bg-[#09090b]/40 p-8 shadow-2xl backdrop-blur-xl hover:border-[#0057FF]/20 transition-all duration-300 space-y-6"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <h3 className="text-lg font-bold text-white font-['Outfit']">Environment Variables</h3>
+                    <p className="text-xs text-zinc-500 mt-1 font-['Outfit'] tracking-wide">
+                      Manage secret keys and variables available to your running service.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsAdding(!isAdding)}
+                    className="flex items-center gap-2 rounded-none bg-zinc-900 border border-white/10 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:border-[#0057FF]/30 hover:bg-[#0057FF]/10 hover:text-white transition-all active:scale-95 font-['Outfit']"
+                  >
+                    <Plus className="h-4 w-4 text-[#0057FF]" />
+                    {isAdding ? "Cancel" : "Add Variable"}
+                  </button>
+                </div>
+
+                <div className="overflow-hidden border border-white/[0.05] bg-zinc-950/20 rounded-none">
+                  <table className="w-full text-left border-collapse font-sans">
+                    <thead>
+                      <tr className="border-b border-white/[0.06] bg-zinc-950/40 text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 font-['DM_Mono']">
+                        <th className="px-6 py-4">Key</th>
+                        <th className="px-6 py-4">Value</th>
+                        <th className="px-6 py-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.03] text-sm">
+                      {isAdding && (
+                        <tr className="bg-[#0057FF]/5">
+                          <td className="px-6 py-4">
+                            <input
+                              type="text"
+                              placeholder="DATABASE_URL"
+                              value={newKey}
+                              onChange={(e) => setNewKey(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ""))}
+                              className="w-full rounded-none border border-white/10 bg-zinc-950/80 px-3 py-2 text-xs font-mono text-white placeholder-zinc-750 focus:border-[#0057FF]/40 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-6 py-4">
+                            <input
+                              type="text"
+                              placeholder="mongodb://..."
+                              value={newValue}
+                              onChange={(e) => setNewValue(e.target.value)}
+                              className="w-full rounded-none border border-white/10 bg-zinc-950/80 px-3 py-2 text-xs font-mono text-white placeholder-zinc-755 focus:border-[#0057FF]/40 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              type="button"
+                              onClick={handleAddEnv}
+                              className="rounded-none bg-[#0057FF] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0047DD] transition-all font-['Outfit']"
+                            >
+                              Add
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+
+                      {envVars.length === 0 && !isAdding ? (
+                        <tr>
+                          <td colSpan="3" className="px-6 py-10 text-center text-zinc-650 font-bold font-['Outfit']">
+                            No environment variables configured.
+                          </td>
+                        </tr>
+                      ) : (
+                        envVars.map((ev, i) => (
+                          <tr key={i} className="group hover:bg-[#0057FF]/5 transition-colors duration-150">
+                            <td className="px-6 py-4 font-mono font-bold text-zinc-300">
+                              {editingIndex === i ? (
+                                <input
+                                  type="text"
+                                  value={editKey}
+                                  onChange={(e) => setEditKey(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ""))}
+                                  className="w-full rounded-none border border-white/10 bg-zinc-950/80 px-3 py-1.5 text-xs font-mono text-white focus:border-[#0057FF]/40 focus:outline-none"
+                                />
+                              ) : (
+                                ev.key
+                              )}
+                            </td>
+                            <td className="px-6 py-4 font-mono text-zinc-550">
+                              {editingIndex === i ? (
+                                <input
+                                  type="text"
+                                  value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  className="w-full rounded-none border border-white/10 bg-zinc-950/80 px-3 py-1.5 text-xs font-mono text-white focus:border-[#0057FF]/40 focus:outline-none"
+                                />
+                              ) : (
+                                "••••••••"
+                              )}
+                            </td>
+                            <td className="px-6 py-4 text-right space-x-2">
+                              {editingIndex === i ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveEditEnv(i)}
+                                    className="rounded-none bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider hover:bg-emerald-500/20 transition-all font-['Outfit']"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingIndex(-1)}
+                                    className="rounded-none bg-zinc-900 border border-white/5 text-zinc-400 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider hover:bg-zinc-800 transition-all font-['Outfit']"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditEnv(i)}
+                                    className="inline-flex items-center justify-center p-2 rounded-none text-zinc-500 hover:text-white transition-colors border border-transparent hover:border-white/5"
+                                  >
+                                    <Edit2 className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteEnv(i)}
+                                    className="inline-flex items-center justify-center p-2 rounded-none text-zinc-500 hover:text-red-450 transition-colors border border-transparent hover:border-red-500/10"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {envChanged && (
+                  <div className="rounded-none border border-yellow-500/10 bg-yellow-500/5 p-4 text-xs text-yellow-500 flex items-center justify-between font-['Outfit']">
+                    <span>⚠️ Changes will take effect on your next deployment. Click 'Redeploy' to apply.</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-4">
+                  <button
+                    onClick={handleSaveEnvVars}
+                    disabled={savingEnv || !envChanged}
+                    className="rounded-none bg-[#0057FF] px-6 py-3 text-xs font-bold uppercase tracking-wider text-white transition-all hover:bg-[#0047DD] active:scale-95 disabled:opacity-50 disabled:pointer-events-none font-['Outfit']"
+                  >
+                    {savingEnv ? "Saving..." : "Save Variables"}
+                  </button>
+                </div>
+              </motion.div>
+            ) : activeTab === "settings" ? (
+              <motion.div 
+                key="settings"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="rounded-none border border-white/[0.06] bg-[#09090b]/40 p-8 shadow-2xl backdrop-blur-xl hover:border-[#0057FF]/20 transition-all duration-300 space-y-8 font-sans"
+              >
+                <div>
+                  <h3 className="text-lg font-bold text-white font-['Outfit']">Service Configuration</h3>
+                  <p className="text-xs text-zinc-500 mt-1 font-['Outfit'] tracking-wide">
+                    Configure root directories, build workflows, and startup commands.
+                  </p>
+                </div>
+
+                <form onSubmit={handleUpdateConfig} className="space-y-6">
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-['DM_Mono']">
+                        Root Directory
+                      </label>
+                      <input
+                        type="text"
+                        value={rootDir}
+                        onChange={(e) => setRootDir(e.target.value)}
+                        placeholder="/"
+                        className="w-full rounded-none border bg-zinc-950/50 p-4 text-sm text-white placeholder-zinc-700 transition-all focus:outline-none focus:ring-2 border-white/10 focus:border-[#0057FF]/50 focus:ring-[#0057FF]/10 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-['DM_Mono']">
+                        Internal Port
+                      </label>
+                      <input
+                        type="number"
+                        value={internalPort}
+                        onChange={(e) => setInternalPort(e.target.value)}
+                        placeholder="3000"
+                        className="w-full rounded-none border bg-zinc-950/50 p-4 text-sm text-white placeholder-zinc-700 transition-all focus:outline-none focus:ring-2 border-white/10 focus:border-[#0057FF]/50 focus:ring-[#0057FF]/10 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-2 md:col-span-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-['DM_Mono']">
+                        Build Command
+                      </label>
+                      <input
+                        type="text"
+                        value={buildCommand}
+                        onChange={(e) => setBuildCommand(e.target.value)}
+                        placeholder="npm run build"
+                        className="w-full rounded-none border bg-zinc-950/50 p-4 text-sm text-white placeholder-zinc-700 transition-all focus:outline-none focus:ring-2 border-white/10 focus:border-[#0057FF]/50 focus:ring-[#0057FF]/10 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-2 md:col-span-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-['DM_Mono']">
+                        Start Command
+                      </label>
+                      <input
+                        type="text"
+                        value={startCommand}
+                        onChange={(e) => setStartCommand(e.target.value)}
+                        placeholder="npm start"
+                        className="w-full rounded-none border bg-zinc-950/50 p-4 text-sm text-white placeholder-zinc-700 transition-all focus:outline-none focus:ring-2 border-white/10 focus:border-[#0057FF]/50 focus:ring-[#0057FF]/10 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-4">
+                    <button
+                      type="submit"
+                      disabled={updatingConfig}
+                      className="rounded-none bg-[#0057FF] px-6 py-3 text-xs font-bold uppercase tracking-wider text-white transition-all hover:bg-[#0047DD] active:scale-95 disabled:opacity-50 disabled:pointer-events-none font-['Outfit']"
+                    >
+                      {updatingConfig ? "Updating..." : "Update Configurations"}
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            ) : (
+              <motion.div 
+                key="metrics"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="grid grid-cols-1 md:grid-cols-3 gap-6 font-sans"
+              >
+                <div className="rounded-none border border-white/[0.06] bg-[#09090b]/40 p-8 shadow-2xl backdrop-blur-xl hover:border-[#0057FF]/20 transition-all duration-300 flex flex-col justify-between min-h-[200px]">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 font-['Outfit']">CPU Utilization</h4>
+                    <span className="text-4xl font-black text-white mt-2 block font-['Outfit']">
+                      {status === "live" ? `${cpu}%` : "0%"}
+                    </span>
+                  </div>
+                  <div className="mt-6 space-y-2">
+                    <div className="h-1.5 w-full bg-zinc-950 border border-white/5 rounded-none overflow-hidden">
+                      <motion.div 
+                        animate={{ width: status === "live" ? `${cpu}%` : "0%" }}
+                        transition={{ duration: 0.5 }}
+                        className="h-full bg-[#0057FF]"
+                      />
+                    </div>
+                    <div className="flex justify-between text-[10px] font-bold text-zinc-650 font-mono">
+                      <span>0%</span>
+                      <span>100%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-none border border-white/[0.06] bg-[#09090b]/40 p-8 shadow-2xl backdrop-blur-xl hover:border-[#0057FF]/20 transition-all duration-300 flex flex-col justify-between min-h-[200px]">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 font-['Outfit']">Memory Usage</h4>
+                    <span className="text-4xl font-black text-white mt-2 block font-['Outfit']">
+                      {status === "live" ? `${memory}MB` : "0MB"}
+                      <span className="text-xs text-zinc-550 font-normal ml-2">/ 512MB capacity</span>
+                    </span>
+                  </div>
+                  <div className="mt-6 space-y-2">
+                    <div className="h-1.5 w-full bg-zinc-950 border border-white/5 rounded-none overflow-hidden">
+                      <motion.div 
+                        animate={{ width: status === "live" ? `${(memory / 512) * 100}%` : "0%" }}
+                        transition={{ duration: 0.5 }}
+                        className="h-full bg-emerald-500"
+                      />
+                    </div>
+                    <div className="flex justify-between text-[10px] font-bold text-zinc-650 font-mono">
+                      <span>0MB</span>
+                      <span>512MB</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-none border border-white/[0.06] bg-[#09090b]/40 p-8 shadow-2xl backdrop-blur-xl hover:border-[#0057FF]/20 transition-all duration-300 flex flex-col justify-between min-h-[200px]">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 font-['Outfit']">Network I/O</h4>
+                    <div className="mt-4 space-y-2">
+                      <div className="flex justify-between items-center text-sm border-b border-white/5 pb-2">
+                        <span className="text-zinc-500 font-['Outfit']">Rx (Inbound)</span>
+                        <span className="font-mono text-white font-bold">{status === "live" ? `${networkIn} KB/s` : "0 KB/s"}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-zinc-500 font-['Outfit']">Tx (Outbound)</span>
+                        <span className="font-mono text-white font-bold">{status === "live" ? `${networkOut} KB/s` : "0 KB/s"}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-[10px] font-bold text-zinc-650 font-mono uppercase tracking-wider mt-4">
+                    {status === "live" ? "🟢 Streaming live telemetry" : "⚪ Diagnostics inactive"}
+                  </div>
                 </div>
               </motion.div>
             )}

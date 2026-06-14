@@ -12,7 +12,7 @@ import {
   detectProjectType
 } from "../utils/deployer.js";
 import { __dirname } from "../../server.js";
-import { exec as execCb } from "child_process";
+import { exec as execCb, spawn } from "child_process";
 import util from "util";
 
 const execAsync = util.promisify(execCb);
@@ -289,4 +289,101 @@ export const manualDeploy = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+};
+
+export const updateProject = async (req, res, next) => {
+  try {
+    const { envVars, rootDir, buildCommand, startCommand, internalPort } = req.body;
+    
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ message: "Project not found" });
+
+    if (envVars !== undefined) project.envVars = envVars;
+    if (rootDir !== undefined) project.rootDir = rootDir;
+    if (buildCommand !== undefined) project.buildCommand = buildCommand;
+    if (startCommand !== undefined) project.startCommand = startCommand;
+    if (internalPort !== undefined) project.internalPort = internalPort;
+
+    await project.save();
+    res.json({ success: true, message: "Project configuration updated successfully.", project });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const streamMetrics = async (req, res, next) => {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+  });
+
+  const { id } = req.params;
+  let statsProcess = null;
+
+  try {
+    const project = await Project.findById(id);
+    if (!project || project.status !== "live" || !project.containerName) {
+      res.write(`event: error\ndata: ${JSON.stringify({ message: "Service is not running" })}\n\n`);
+      return res.end();
+    }
+
+    const parseMemoryToMB = (memStr) => {
+      const match = memStr.trim().match(/^([0-9.]+)\s*(GiB|MiB|KiB|B)$/i);
+      if (!match) return 0;
+      const value = parseFloat(match[1]);
+      const unit = match[2].toLowerCase();
+      if (unit === "gib") return value * 1024;
+      if (unit === "mib") return value;
+      if (unit === "kib") return value / 1024;
+      if (unit === "b") return value / (1024 * 1024);
+      return value;
+    };
+
+    statsProcess = spawn("docker", ["stats", project.containerName, "--format", "{{.CPUPerc}},{{.MemUsage}},{{.NetIO}}"]);
+
+    let buffer = "";
+    statsProcess.stdout.on("data", (chunk) => {
+      buffer += chunk.toString();
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        const cleanedLine = line.trim();
+        if (!cleanedLine) continue;
+
+        const parts = cleanedLine.split(",");
+        if (parts.length < 3) continue;
+
+        const cpu = parseFloat(parts[0].replace("%", "").trim()) || 0;
+        const memStr = parts[1].trim().split(" / ")[0].trim();
+        const memory = Math.round(parseMemoryToMB(memStr) * 10) / 10;
+        
+        const netParts = parts[2].trim().split(" / ");
+        const networkIn = netParts[0] ? netParts[0].trim() : "0B";
+        const networkOut = netParts[1] ? netParts[1].trim() : "0B";
+
+        res.write(`event: metrics\ndata: ${JSON.stringify({ cpu, memory, networkIn, networkOut })}\n\n`);
+      }
+    });
+
+    statsProcess.stderr.on("data", (data) => {
+      console.error(`[Metrics docker stats error]: ${data.toString()}`);
+    });
+
+    statsProcess.on("close", () => {
+      res.end();
+    });
+
+  } catch (err) {
+    console.error("Error setting up metrics stream:", err);
+    res.write(`event: error\ndata: ${JSON.stringify({ message: "Internal server error" })}\n\n`);
+    res.end();
+  }
+
+  req.on("close", () => {
+    if (statsProcess) {
+      statsProcess.kill();
+    }
+  });
 };

@@ -5,6 +5,7 @@ import path from "path";
 import { __dirname } from "../../server.js";
 import Project from "../models/Project.js";
 import Deployment from "../models/Deployment.js"; // Import your new model
+import User from "../models/User.js";
 
 const exec = util.promisify(execCb);
 
@@ -101,11 +102,28 @@ export async function handleDeployment(projectId, sseClients) {
       throw new Error("Start command is required for Python services. Please set it in project settings.");
     }
 
-    // 1. Clone/Cleanup
+    // 1. Clone/Cleanup with Private Repo Support
     currentPhase = "cloning";
+    const parentWorkspaceDir = path.dirname(outputDir);
+    if (!fs.existsSync(parentWorkspaceDir)) {
+      fs.mkdirSync(parentWorkspaceDir, { recursive: true });
+    }
+
     if (!fs.existsSync(outputDir)) {
       await updateStatus(projectId, "cloning", sseClients);
-      await exec(`git clone ${project.githubUrl} "${outputDir}"`);
+      
+      // Fetch the owner's profile configuration to check for a token
+      const owner = await User.findById(project.userId);
+      let cloneUrl = project.githubUrl;
+
+      if (owner && owner.githubToken) {
+        // Strip out the prefix and construct an authenticated clone link
+        const cleanUrl = project.githubUrl.replace("https://", "");
+        cloneUrl = `https://${owner.githubToken}@${cleanUrl}`;
+        await appendLog(projectId, "🔐 Authenticating workspace via secure user token...", sseClients);
+      }
+
+      await exec(`git clone ${cloneUrl} "${outputDir}"`);
     } else {
       await appendLog(projectId, "🔄 Workspace exists, pulling latest...", sseClients);
       await exec(`git -C "${outputDir}" pull`);
@@ -216,7 +234,13 @@ export async function handleDeployment(projectId, sseClients) {
 
     let safeMessage = "❌ Deployment failed: An unexpected system error occurred.";
     if (currentPhase === "cloning") {
-      safeMessage = "❌ Deployment failed: Git repository operation failed. Please verify your repository URL and permissions.";
+      await appendLog(projectId, "❌ Deployment Failed: Authentication Required. It looks like this is a Private Repository.", sseClients);
+      await appendLog(projectId, "💡 HOW TO FIX THIS IN SHIPYARD:", sseClients);
+      await appendLog(projectId, "1. Go to your GitHub Profile > Settings > Developer Settings > Personal Access Tokens (Classic).", sseClients);
+      await appendLog(projectId, "2. Generate a new token with full 'repo' scope access permissions checked.", sseClients);
+      await appendLog(projectId, "3. Open your Shipyard Account Settings > Integration Provider tab.", sseClients);
+      await appendLog(projectId, "4. Paste your token into the field, save changes, and click 'Redeploy' on this project.", sseClients);
+      return;
     } else if (currentPhase === "configuration") {
       if (err.message && err.message.includes("Start command is required for Python services")) {
         safeMessage = `❌ Deployment failed: ${err.message}`;
@@ -324,5 +348,20 @@ export async function handleWebhookUpdate(projectId, sseClients) {
 export function startRuntimeLogs(projectId, containerName, sseClients) {
   const logProcess = spawn("docker", ["logs", "-f", containerName]);
   logProcess.stdout.on("data", (data) => appendLog(projectId, `[APP] ${data.toString().trim()}`, sseClients));
-  logProcess.stderr.on("data", (data) => appendLog(projectId, `[ERROR] ${data.toString().trim()}`, sseClients));
+  
+  logProcess.stderr.on("data", (data) => {
+    const logStr = data.toString().trim();
+    if (!logStr) return;
+
+    // Check if the log is just Gunicorn/Uvicorn startup info metrics
+    const isPythonInfo = logStr.toLowerCase().includes("[info]") || 
+                         logStr.toLowerCase().includes("listening at") ||
+                         logStr.toLowerCase().includes("booting worker");
+
+    if (isPythonInfo) {
+      appendLog(projectId, `[APP] ${logStr}`, sseClients);
+    } else {
+      appendLog(projectId, `[ERROR] ${logStr}`, sseClients);
+    }
+  });
 }

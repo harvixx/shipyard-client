@@ -43,12 +43,15 @@ export const oauthSuccess = async (req, res, next) => {
     }
 
     if (originType === "admin") {
-      if (user.role === "admin") {
+      if (user.role === "admin" || user.role === "moderator") {
         res.redirect(`${adminUrl}/auth/callback?token=${accessToken}`);
       } else {
-        res.redirect(`${adminUrl}/login?error=Access+Denied%3A+Admins+Only`);
+        res.redirect(`${adminUrl}/login?error=Access+Denied%3A+Authorized+Staff+Only.`);
       }
     } else {
+      if (user.role === "moderator") {
+        return res.redirect(`${clientUrl}/login?error=Access+Denied%3A+Support%2FStaff+must+use+the+Admin+Portal.`);
+      }
       // If origin is 'client' or missing, automatically assign 'user' role if not set
       if (!user.role) {
         user.role = "user";
@@ -145,7 +148,7 @@ export const getMe = async (req, res, next) => {
       return res.status(401).json({ success: false, message: "Unauthorized: Invalid token payload" });
     }
 
-    const user = await User.findById(userId).select("name email avatar googleId githubId role");
+    const user = await User.findById(userId).select("name email avatar googleId githubId role githubToken");
     if (!user) {
       console.error(`User profile fetch failed: User not found in database for ID ${userId}`);
       return res.status(404).json({ success: false, message: "User not found" });
@@ -154,5 +157,17 @@ export const getMe = async (req, res, next) => {
   } catch (err) {
     console.error("Error fetching user profile:", err);
     res.status(500).json({ success: false, message: "Internal Server Error during profile retrieval" });
+  }
+};
+
+export const updateGitHubToken = async (req, res, next) => {
+  try {
+    const userId = req.user.userId || req.user.id;
+    const { token } = req.body;
+
+    await User.findByIdAndUpdate(userId, { githubToken: token || null });
+    return res.status(200).json({ success: true, message: "GitHub PAT token updated successfully." });
+  } catch (err) {
+    next(err);
   }
 };

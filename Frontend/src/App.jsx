@@ -11,6 +11,8 @@ import NewProject from "./pages/NewProject";
 import ProjectDetails from "./pages/ProjectDetails";
 import Settings from "./pages/Settings";
 import Landing from "./pages/Landing";
+import Documentation from "./pages/Documentation";
+import PublicDocs from "./pages/PublicDocs";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AppLayout from "./components/AppLayout";
 import ErrorBoundary from "./components/common/ErrorBoundary";
@@ -24,6 +26,7 @@ function AnimatedRoutes() {
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/auth/callback" element={<AuthCallback />} />
+        <Route path="/documentation" element={<PublicDocs />} />
         
         <Route element={<ProtectedRoute />}>
           <Route element={<AppLayout />}>
@@ -31,6 +34,7 @@ function AnimatedRoutes() {
             <Route path="/projects/new" element={<NewProject />} />
             <Route path="/projects/:id" element={<ProjectDetails />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/docs" element={<Documentation />} />
           </Route>
         </Route>
       </Routes>

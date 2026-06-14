@@ -54,6 +54,11 @@ const projectService = {
     return data;
   },
 
+  update: async (id, projectData) => {
+    const { data } = await api.put(`/projects/${id}`, projectData);
+    return data;
+  },
+
   delete: async (id) => {
     const { data } = await api.delete(`/projects/${id}`);
     return data;

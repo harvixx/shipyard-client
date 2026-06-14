@@ -91,7 +91,7 @@ export const updateUserRole = async (req, res, next) => {
     const { role } = req.body;
     const adminId = req.user?._id || req.user?.userId || req.user?.id;
 
-    if (!["user", "admin"].includes(role)) {
+    if (!["user", "moderator", "admin"].includes(role)) {
       return res.status(400).json({ success: false, message: "Invalid role value." });
     }
 
